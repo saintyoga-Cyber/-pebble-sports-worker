@@ -51,6 +51,7 @@ export interface UserEntry {
   followed: Record<string, string[]>;
   lastSeenAt: string;
   tokenInvalid?: boolean;
+  snapGameIds?: string[];
 }
 
 // Pin snapshot stored in KV under key `snap:<accountToken>:<gameId>`,
