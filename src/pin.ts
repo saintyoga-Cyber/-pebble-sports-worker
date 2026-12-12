@@ -553,7 +553,13 @@ export async function processUserWithGames(
   const nextArr = Array.from(next).sort();
   const prevArr = Array.isArray(user.snapGameIds) ? [...user.snapGameIds].sort() : null;
   if (!prevArr || prevArr.length !== nextArr.length || prevArr.some((v, i) => v !== nextArr[i])) {
-    await putUser(env, acct, { ...user, snapGameIds: nextArr });
+    // Re-read before writing: putPin/deletePin may have called
+    // markTokenInvalid during this run, and spreading the stale `user`
+    // would revert that. Only costs a read when the set actually changed.
+    const fresh = await getUser(env, acct);
+    if (fresh && !fresh.tokenInvalid) {
+      await putUser(env, acct, { ...fresh, snapGameIds: nextArr });
+    }
   }
 }
 
