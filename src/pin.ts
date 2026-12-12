@@ -36,6 +36,7 @@ import {
   listSnapGameIds,
   markTokenInvalid,
   putSnap,
+  putUser,
 } from "./registry";
 
 type GenericSport = "nhl" | "nba" | "mlb" | "nfl";
@@ -475,7 +476,13 @@ export async function processUserWithGames(
 
   const now = Date.now();
   const currentGameIds = new Set<string>();
-  const existingGameIds = new Set(await listSnapGameIds(env, acct));
+  // snapGameIds on the UserEntry replaces a per-tick KV list() call.
+  // Users written before this field existed fall back to one list() (migration).
+  const knownIds = Array.isArray(user.snapGameIds)
+    ? user.snapGameIds
+    : await listSnapGameIds(env, acct);
+  const existingGameIds = new Set(knownIds);
+  const written = new Set<string>();
 
   for (const game of games) {
     const gid = game.gameId;
@@ -525,6 +532,7 @@ export async function processUserWithGames(
           snap.finalAt = prev.finalAt;
         }
         await putSnap(env, acct, gid, snap);
+        written.add(gid);
       }
     }
   }
@@ -535,6 +543,22 @@ export async function processUserWithGames(
     if (!currentGameIds.has(gid)) {
       await deletePin(env, "sports-" + gid, user.timelineToken, acct);
       await deleteSnap(env, acct, gid);
+    }
+  }
+
+  const next = new Set<string>(written);
+  for (const gid of existingGameIds) {
+    if (currentGameIds.has(gid)) next.add(gid);
+  }
+  const nextArr = Array.from(next).sort();
+  const prevArr = Array.isArray(user.snapGameIds) ? [...user.snapGameIds].sort() : null;
+  if (!prevArr || prevArr.length !== nextArr.length || prevArr.some((v, i) => v !== nextArr[i])) {
+    // Re-read before writing: putPin/deletePin may have called
+    // markTokenInvalid during this run, and spreading the stale `user`
+    // would revert that. Only costs a read when the set actually changed.
+    const fresh = await getUser(env, acct);
+    if (fresh && !fresh.tokenInvalid) {
+      await putUser(env, acct, { ...fresh, snapGameIds: nextArr });
     }
   }
 }
